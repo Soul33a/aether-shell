@@ -112,10 +112,36 @@ public static class AetherShellNative {
         SetForegroundWindow(h);
     }
 
+    public class Spot {
+        public int X, Y, W, H, ClockX, ExitX, DockX, DockY, DockW, DockH, AreaTop, AreaRight, AreaBottom;
+    }
+
+    public static Spot Layout(int left, int top, int width, int height) {
+        var s = new Spot();
+        s.X = left;
+        s.Y = top;
+        s.W = width;
+        s.H = 42;
+        s.ClockX = left + Math.Max(0, (width - 180) / 2);
+        s.ExitX = left + Math.Max(8, width - 158);
+        s.DockW = Math.Min(860, Math.Max(320, width - 48));
+        s.DockH = 74;
+        s.DockX = left + Math.Max(0, (width - s.DockW) / 2);
+        s.DockY = top + height - s.DockH - 18;
+        s.AreaTop = top + 42;
+        s.AreaRight = left + width;
+        s.AreaBottom = s.DockY - 8;
+        return s;
+    }
+
+    public static int MenuTop(int dockTop, int menuHeight) {
+        int y = dockTop - menuHeight - 12;
+        return y < 50 ? 50 : y;
+    }
+
     public static void Round(IntPtr h, int radius) {
         if (!IsWindow(h)) return;
         RECT r;
-        // Use the window size via GetWindowRect from user32 already imported? call locally
         if (!GetRect(h, out r)) return;
         int w = r.Right - r.Left;
         int t = r.Bottom - r.Top;
@@ -297,7 +323,7 @@ $search.Add_KeyDown({
 function Show-Launcher {
     Update-AppList
     $menu.Left = $dock.Left
-    $menu.Top = [Math]::Max(48, $dock.Top - $menu.Height - 12)
+    $menu.Top = [AetherShellNative]::MenuTop([int]$dock.Top, [int]$menu.Height)
     [AetherShellNative]::Round($menu.Handle, 28)
     $menu.Show()
     $search.Focus()
@@ -338,19 +364,18 @@ function Update-Windows {
 }
 
 function Place-Shell {
-    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $top.Bounds = New-Object System.Drawing.Rectangle($screen.Left, $screen.Top, $screen.Width, 42)
-    $clock.Location = New-Object System.Drawing.Point([int](($screen.Width - $clock.Width) / 2), 11)
-    $exitBtn.Location = New-Object System.Drawing.Point($screen.Width - 158, 7)
-    $dock.Width = [Math]::Min(860, $screen.Width - 40)
-    $dock.Left = $screen.Left + [int](($screen.Width - $dock.Width) / 2)
-    $dock.Top = $screen.Bottom - $dock.Height - 18
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $s = [AetherShellNative]::Layout([int]$b.Left, [int]$b.Top, [int]$b.Width, [int]$b.Height)
+    $top.SetBounds($s.X, $s.Y, $s.W, $s.H)
+    $clock.Location = New-Object System.Drawing.Point($s.ClockX, 10)
+    $exitBtn.Location = New-Object System.Drawing.Point($s.ExitX, 7)
+    $dock.SetBounds($s.DockX, $s.DockY, $s.DockW, $s.DockH)
     if ($dock.IsHandleCreated) { [AetherShellNative]::Round($dock.Handle, 36) }
     $area = New-Object AetherShellNative+RECT
-    $area.Left = $screen.Left
-    $area.Top = $screen.Top + 42
-    $area.Right = $screen.Right
-    $area.Bottom = $dock.Top - 8
+    $area.Left = $s.X
+    $area.Top = $s.AreaTop
+    $area.Right = $s.AreaRight
+    $area.Bottom = $s.AreaBottom
     [AetherShellNative]::SetWorkArea($area)
     [AetherShellNative]::HideTaskbars()
 }
@@ -361,8 +386,15 @@ $exitBtn.Add_Click({
 })
 
 $dock.Add_Shown({
-    Place-Shell
-    Update-Windows
+    try {
+        Place-Shell
+        Update-Windows
+    } catch {
+        Write-Log $_
+        try { Restore-Windows } catch { }
+        [System.Windows.Forms.MessageBox]::Show("Aether Shell could not place the desktop.`n$($_.Exception.Message)`n`nRun Restore Windows.bat if the taskbar is missing.", "Aether Shell") | Out-Null
+        $dock.Close()
+    }
 })
 
 $timer = New-Object System.Windows.Forms.Timer
