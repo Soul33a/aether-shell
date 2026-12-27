@@ -200,7 +200,9 @@ function Get-StartApps {
     $apps = foreach ($root in $roots) {
         if (Test-Path $root) {
             Get-ChildItem -Path $root -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
-                [pscustomobject]@{ Name = $_.BaseName; Path = $_.FullName }
+                $name = $_.BaseName
+                if ($name -match 'uninstall|readme|license|release note|what.s new|documentation') { return }
+                [pscustomobject]@{ Name = $name; Path = $_.FullName }
             }
         }
     }
@@ -224,6 +226,7 @@ public class AetherDockCanvas : Panel {
     public string Clock = "";
     public string DateLine = "";
     public int RunningCount = 0;
+    public string RunningLetters = "";
     public int Hover = -1;
     readonly List<Rectangle> hits = new List<Rectangle>();
     readonly List<string> keys = new List<string>();
@@ -259,27 +262,27 @@ public class AetherDockCanvas : Panel {
         int x = 12;
         DrawStart(g, x, y);
         x += 48;
-        DrawGlyph(g, "\uE721", x, y, "search");
-        x += 52;
+        DrawIcon(g, "search", x, y, "search");
+        x += 50;
         using (Pen line = new Pen(Color.FromArgb(48, 255, 255, 255)))
-            g.DrawLine(line, x, y + 8, x, y + 36);
-        x += 12;
-        DrawGlyph(g, "\uE8B7", x, y, "files");
+            g.DrawLine(line, x, y + 10, x, y + 34);
+        x += 14;
+        DrawIcon(g, "files", x, y, "files");
         x += 46;
-        DrawGlyph(g, "\uE774", x, y, "edge");
+        DrawIcon(g, "edge", x, y, "edge");
         x += 46;
-        DrawGlyph(g, "\uE713", x, y, "settings");
+        DrawIcon(g, "settings", x, y, "settings");
         x += 46;
-        DrawGlyph(g, "\uE70F", x, y, "note");
+        DrawIcon(g, "note", x, y, "note");
         x += 46;
-        DrawGlyph(g, "\uE756", x, y, "term");
+        DrawIcon(g, "term", x, y, "term");
         x += 46;
+        string[] letters = (RunningLetters ?? "").Split('|');
         int shown = RunningCount;
         if (shown > 4) shown = 4;
+        if (shown > letters.Length) shown = letters.Length;
         for (int i = 0; i < shown; i++) {
-            DrawGlyph(g, "\uE737", x, y, "run:" + i);
-            using (SolidBrush dot = new SolidBrush(Accent))
-                FillRound(g, dot, x + 16, y + 36, 12, 4, 2);
+            DrawRun(g, letters[i], x, y, "run:" + i);
             x += 46;
         }
         using (Font clockFont = new Font("Segoe UI", 12f, FontStyle.Bold))
@@ -314,15 +317,71 @@ public class AetherDockCanvas : Panel {
         hits.Add(new Rectangle(x, y, 44, 44));
     }
 
-    void DrawGlyph(Graphics g, string glyph, int x, int y, string key) {
+    void Slot(Graphics g, int x, int y, string key) {
         if (Hover == keys.Count) {
             using (SolidBrush hb = new SolidBrush(Color.FromArgb(36, 255, 255, 255)))
                 FillRound(g, hb, x, y, 44, 44, 14);
         }
-        using (SolidBrush ib = new SolidBrush(Ink))
-            g.DrawString(glyph, Font, ib, x + 12, y + 12);
         keys.Add(key);
         hits.Add(new Rectangle(x, y, 44, 44));
+    }
+
+    void DrawIcon(Graphics g, string kind, int x, int y, string key) {
+        Slot(g, x, y, key);
+        float cx = x + 22f;
+        float cy = y + 22f;
+        using (Pen pen = new Pen(Ink, 1.7f)) {
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            pen.LineJoin = LineJoin.Round;
+            if (kind == "search") {
+                g.DrawEllipse(pen, cx - 8, cy - 8, 12, 12);
+                g.DrawLine(pen, cx + 2, cy + 3, cx + 8, cy + 9);
+            } else if (kind == "files") {
+                g.DrawLines(pen, new PointF[] {
+                    new PointF(cx - 8, cy - 1), new PointF(cx - 8, cy + 8),
+                    new PointF(cx + 8, cy + 8), new PointF(cx + 8, cy - 4),
+                    new PointF(cx + 3, cy - 4), new PointF(cx + 3, cy - 8),
+                    new PointF(cx - 4, cy - 8), new PointF(cx - 8, cy - 1)
+                });
+            } else if (kind == "edge") {
+                g.DrawEllipse(pen, cx - 8, cy - 8, 16, 16);
+                g.DrawEllipse(pen, cx - 3, cy - 8, 6, 16);
+                g.DrawLine(pen, cx - 8, cy, cx + 8, cy);
+            } else if (kind == "settings") {
+                g.DrawEllipse(pen, cx - 4, cy - 4, 8, 8);
+                for (int a = 0; a < 8; a++) {
+                    double rad = a * Math.PI / 4.0;
+                    float x1 = cx + (float)Math.Cos(rad) * 6f;
+                    float y1 = cy + (float)Math.Sin(rad) * 6f;
+                    float x2 = cx + (float)Math.Cos(rad) * 9f;
+                    float y2 = cy + (float)Math.Sin(rad) * 9f;
+                    g.DrawLine(pen, x1, y1, x2, y2);
+                }
+            } else if (kind == "note") {
+                g.DrawRectangle(pen, cx - 7, cy - 8, 14, 16);
+                g.DrawLine(pen, cx - 3, cy - 3, cx + 4, cy - 3);
+                g.DrawLine(pen, cx - 3, cy + 1, cx + 4, cy + 1);
+            } else if (kind == "term") {
+                g.DrawRectangle(pen, cx - 8, cy - 7, 16, 14);
+                g.DrawLines(pen, new PointF[] {
+                    new PointF(cx - 5, cy - 2), new PointF(cx - 2, cy + 1), new PointF(cx - 5, cy + 4)
+                });
+            }
+        }
+    }
+
+    void DrawRun(Graphics g, string letter, int x, int y, string key) {
+        Slot(g, x, y, key);
+        if (string.IsNullOrEmpty(letter)) letter = "?";
+        if (letter.Length > 1) letter = letter.Substring(0, 1);
+        using (Font f = new Font("Segoe UI", 12f, FontStyle.Bold))
+        using (SolidBrush b = new SolidBrush(Ink)) {
+            SizeF s = g.MeasureString(letter, f);
+            g.DrawString(letter, f, b, x + (44f - s.Width) / 2f, y + 9);
+        }
+        using (SolidBrush dot = new SolidBrush(Accent))
+            FillRound(g, dot, x + 16, y + 34, 12, 4, 2);
     }
 
     static void FillRound(Graphics g, Brush b, int x, int y, int w, int h, int r) {
@@ -362,13 +421,23 @@ $menu.BackColor = $glass
 $menu.StartPosition = "Manual"
 $menu.Size = New-Object System.Drawing.Size(420, 520)
 
+$head = New-Object System.Windows.Forms.Panel
+$head.Dock = "Top"
+$head.Height = 64
+$head.BackColor = $glass
+$hint = New-Object System.Windows.Forms.Label
+$hint.Text = "Search apps"
+$hint.ForeColor = $muted
+$hint.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+$hint.SetBounds(16, 8, 200, 16)
 $search = New-Object System.Windows.Forms.TextBox
-$search.Dock = "Top"
 $search.Font = New-Object System.Drawing.Font("Segoe UI", 12)
 $search.BackColor = $field
 $search.ForeColor = $ink
 $search.BorderStyle = "FixedSingle"
-$search.Height = 36
+$search.SetBounds(16, 26, 380, 28)
+$head.Controls.Add($hint)
+$head.Controls.Add($search)
 
 $list = New-Object System.Windows.Forms.ListBox
 $list.Dock = "Fill"
@@ -390,8 +459,9 @@ $power.FlatAppearance.BorderSize = 0
 $power.Font = New-Object System.Drawing.Font("Segoe UI", 10)
 
 $menu.Controls.Add($list)
-$menu.Controls.Add($search)
 $menu.Controls.Add($power)
+$menu.Controls.Add($head)
+$menu.Size = New-Object System.Drawing.Size(420, 460)
 
 $script:apps = @(Get-StartApps)
 $script:runHandles = @()
@@ -478,7 +548,12 @@ function Update-Windows {
         $n++
     }
     $script:runHandles = $handles
-    if ($canvas.RunningCount -ne $n) { $canvas.RunningCount = $n }
+    $letters = foreach ($w in @($wins | Select-Object -First 4)) {
+        $title = [string]$w.Title
+        if ($title.Length -gt 0) { $title.Substring(0, 1).ToUpper() } else { "?" }
+    }
+    $canvas.RunningLetters = (@($letters) -join "|")
+    $canvas.RunningCount = $n
 }
 
 function Place-Shell {
