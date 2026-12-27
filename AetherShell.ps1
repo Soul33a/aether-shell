@@ -143,7 +143,7 @@ public static class AetherShellNative {
         s.H = 42;
         s.ClockX = left + Math.Max(0, (width - 180) / 2);
         s.ExitX = left + Math.Max(8, width - 158);
-        s.DockW = Math.Min(720, Math.Max(560, width - 120));
+        s.DockW = Math.Min(768, Math.Max(640, width - 80));
         s.DockH = 68;
         s.DockX = left + Math.Max(0, (width - s.DockW) / 2);
         s.DockY = top + height - s.DockH - 22;
@@ -269,31 +269,36 @@ public class AetherDockCanvas : Panel {
         x += 14;
         DrawIcon(g, "files", x, y, "files");
         x += 46;
-        DrawIcon(g, "edge", x, y, "edge");
+        DrawIcon(g, "notes", x, y, "notes");
+        x += 46;
+        DrawIcon(g, "photos", x, y, "photos");
+        x += 46;
+        DrawIcon(g, "mail", x, y, "mail");
+        x += 46;
+        DrawIcon(g, "calendar", x, y, "calendar");
         x += 46;
         DrawIcon(g, "settings", x, y, "settings");
-        x += 46;
-        DrawIcon(g, "note", x, y, "note");
-        x += 46;
-        DrawIcon(g, "term", x, y, "term");
-        x += 46;
-        string[] letters = (RunningLetters ?? "").Split('|');
-        int shown = RunningCount;
-        if (shown > 4) shown = 4;
-        if (shown > letters.Length) shown = letters.Length;
-        for (int i = 0; i < shown; i++) {
-            DrawRun(g, letters[i], x, y, "run:" + i);
-            x += 46;
-        }
-        using (Font clockFont = new Font("Segoe UI", 12f, FontStyle.Bold))
+        int clockW = 92;
+        int clockX = Width - 16 - clockW;
+        int trayX = clockX - 92;
+        int widgetsX = trayX - 48;
+        DrawIcon(g, "widgets", widgetsX, y, "widgets");
+        SlotSize(g, trayX, y, 88, 44, "quick");
+        DrawMini(g, "wifi", trayX + 6, y);
+        DrawMini(g, "volume", trayX + 32, y);
+        DrawMini(g, "battery", trayX + 58, y);
+        using (Font clockFont = new Font("Segoe UI", 11f, FontStyle.Bold))
         using (Font dateFont = new Font("Segoe UI", 8f))
         using (SolidBrush ib = new SolidBrush(Ink))
         using (SolidBrush mb = new SolidBrush(Muted)) {
             SizeF cs = g.MeasureString(Clock, clockFont);
-            int cx = Width - 16 - (int)Math.Max(cs.Width, 54);
-            g.DrawString(Clock, clockFont, ib, cx, 14);
-            g.DrawString(DateLine, dateFont, mb, cx, 36);
+            float tx = clockX + clockW - cs.Width - 4;
+            g.DrawString(Clock, clockFont, ib, tx, y + 6);
+            SizeF ds = g.MeasureString(DateLine, dateFont);
+            g.DrawString(DateLine, dateFont, mb, clockX + clockW - ds.Width - 4, y + 24);
         }
+        keys.Add("clock");
+        hits.Add(new Rectangle(clockX, y, clockW, 44));
         using (Pen edge = new Pen(Color.FromArgb(55, 255, 255, 255)))
         using (GraphicsPath rim = Round(1, 1, Width - 3, Height - 3, 22))
             g.DrawPath(edge, rim);
@@ -317,13 +322,15 @@ public class AetherDockCanvas : Panel {
         hits.Add(new Rectangle(x, y, 44, 44));
     }
 
-    void Slot(Graphics g, int x, int y, string key) {
+    void Slot(Graphics g, int x, int y, string key) { SlotSize(g, x, y, 44, 44, key); }
+
+    void SlotSize(Graphics g, int x, int y, int w, int h, string key) {
         if (Hover == keys.Count) {
             using (SolidBrush hb = new SolidBrush(Color.FromArgb(36, 255, 255, 255)))
-                FillRound(g, hb, x, y, 44, 44, 14);
+                FillRound(g, hb, x, y, w, h, 14);
         }
         keys.Add(key);
-        hits.Add(new Rectangle(x, y, 44, 44));
+        hits.Add(new Rectangle(x, y, w, h));
     }
 
     void DrawIcon(Graphics g, string kind, int x, int y, string key) {
@@ -344,29 +351,62 @@ public class AetherDockCanvas : Panel {
                     new PointF(cx + 3, cy - 4), new PointF(cx + 3, cy - 8),
                     new PointF(cx - 4, cy - 8), new PointF(cx - 8, cy - 1)
                 });
-            } else if (kind == "edge") {
-                g.DrawEllipse(pen, cx - 8, cy - 8, 16, 16);
-                g.DrawEllipse(pen, cx - 3, cy - 8, 6, 16);
-                g.DrawLine(pen, cx - 8, cy, cx + 8, cy);
+            } else if (kind == "notes") {
+                g.DrawRectangle(pen, cx - 7, cy - 8, 14, 16);
+                g.DrawLine(pen, cx - 4, cy - 3, cx + 4, cy - 3);
+                g.DrawLine(pen, cx - 4, cy + 1, cx + 2, cy + 1);
+            } else if (kind == "photos") {
+                g.DrawRectangle(pen, cx - 8, cy - 7, 16, 14);
+                g.DrawEllipse(pen, cx - 5, cy - 4, 4, 4);
+                g.DrawLines(pen, new PointF[] {
+                    new PointF(cx - 6, cy + 5), new PointF(cx - 1, cy), new PointF(cx + 2, cy + 3), new PointF(cx + 7, cy - 2)
+                });
+            } else if (kind == "mail") {
+                g.DrawRectangle(pen, cx - 8, cy - 6, 16, 12);
+                g.DrawLines(pen, new PointF[] {
+                    new PointF(cx - 8, cy - 6), new PointF(cx, cy + 1), new PointF(cx + 8, cy - 6)
+                });
+            } else if (kind == "calendar") {
+                g.DrawRectangle(pen, cx - 7, cy - 6, 14, 14);
+                g.DrawLine(pen, cx - 7, cy - 1, cx + 7, cy - 1);
+                g.DrawLine(pen, cx - 3, cy - 9, cx - 3, cy - 5);
+                g.DrawLine(pen, cx + 3, cy - 9, cx + 3, cy - 5);
             } else if (kind == "settings") {
-                g.DrawEllipse(pen, cx - 4, cy - 4, 8, 8);
+                g.DrawEllipse(pen, cx - 3.5f, cy - 3.5f, 7, 7);
                 for (int a = 0; a < 8; a++) {
                     double rad = a * Math.PI / 4.0;
-                    float x1 = cx + (float)Math.Cos(rad) * 6f;
-                    float y1 = cy + (float)Math.Sin(rad) * 6f;
-                    float x2 = cx + (float)Math.Cos(rad) * 9f;
-                    float y2 = cy + (float)Math.Sin(rad) * 9f;
-                    g.DrawLine(pen, x1, y1, x2, y2);
+                    g.DrawLine(pen, cx + (float)Math.Cos(rad) * 6f, cy + (float)Math.Sin(rad) * 6f, cx + (float)Math.Cos(rad) * 9f, cy + (float)Math.Sin(rad) * 9f);
                 }
-            } else if (kind == "note") {
-                g.DrawRectangle(pen, cx - 7, cy - 8, 14, 16);
-                g.DrawLine(pen, cx - 3, cy - 3, cx + 4, cy - 3);
-                g.DrawLine(pen, cx - 3, cy + 1, cx + 4, cy + 1);
-            } else if (kind == "term") {
-                g.DrawRectangle(pen, cx - 8, cy - 7, 16, 14);
+            } else if (kind == "widgets") {
+                g.DrawRectangle(pen, cx - 7, cy - 7, 6, 6);
+                g.DrawRectangle(pen, cx + 1, cy - 7, 6, 6);
+                g.DrawRectangle(pen, cx - 7, cy + 1, 6, 6);
+                g.DrawRectangle(pen, cx + 1, cy + 1, 6, 6);
+            }
+        }
+    }
+
+    void DrawMini(Graphics g, string kind, int x, int y) {
+        float cx = x + 10f;
+        float cy = y + 22f;
+        using (Pen pen = new Pen(Ink, 1.5f)) {
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            if (kind == "wifi") {
+                g.DrawArc(pen, cx - 8, cy - 8, 16, 16, 200, 140);
+                g.DrawArc(pen, cx - 5, cy - 4, 10, 10, 200, 140);
+                g.FillEllipse(new SolidBrush(Ink), cx - 1.2f, cy + 3, 2.4f, 2.4f);
+            } else if (kind == "volume") {
                 g.DrawLines(pen, new PointF[] {
-                    new PointF(cx - 5, cy - 2), new PointF(cx - 2, cy + 1), new PointF(cx - 5, cy + 4)
+                    new PointF(cx - 5, cy - 2), new PointF(cx - 2, cy - 2), new PointF(cx + 3, cy - 6),
+                    new PointF(cx + 3, cy + 6), new PointF(cx - 2, cy + 2), new PointF(cx - 5, cy + 2)
                 });
+                g.DrawArc(pen, cx + 2, cy - 4, 6, 8, -40, 80);
+            } else if (kind == "battery") {
+                g.DrawRectangle(pen, cx - 7, cy - 4, 12, 8);
+                g.DrawLine(pen, cx + 6, cy - 1, cx + 6, cy + 1);
+                using (SolidBrush fill = new SolidBrush(Ink))
+                    g.FillRectangle(fill, cx - 5, cy - 2, 7, 4);
             }
         }
     }
@@ -523,18 +563,13 @@ $canvas.Add_MouseClick({
         "start" { Show-Launcher }
         "search" { Show-Launcher }
         "files" { Start-Process explorer.exe }
-        "edge" { Start-Process "microsoft-edge:" }
+        "notes" { Start-Process notepad.exe }
+        "photos" { Start-Process explorer.exe "shell:My Pictures" }
+        "mail" { Start-Process "mailto:" }
+        "calendar" { try { Start-Process "outlookcal:" } catch { Start-Process "ms-settings:privacy-calendar" } }
         "settings" { Start-Process "ms-settings:" }
-        "note" { Start-Process notepad.exe }
-        "term" { try { Start-Process wt.exe } catch { Start-Process cmd.exe } }
-        default {
-            if ($key.StartsWith("run:")) {
-                $n = [int]$key.Substring(4)
-                if ($n -lt @($script:runHandles).Count) {
-                    [AetherShellNative]::Activate($script:runHandles[$n])
-                }
-            }
-        }
+        "quick" { Start-Process "ms-settings:" }
+        "widgets" { }
     }
 })
 
@@ -572,8 +607,8 @@ function Place-Shell {
 }
 
 function Update-Clock {
-    $canvas.Clock = Get-Date -Format "h:mm"
-    $canvas.DateLine = Get-Date -Format "ddd MMM d"
+    $canvas.Clock = Get-Date -Format "h:mm tt"
+    $canvas.DateLine = Get-Date -Format "MMM d"
     $canvas.Invalidate()
 }
 
