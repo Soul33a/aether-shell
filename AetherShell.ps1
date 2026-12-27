@@ -372,10 +372,11 @@ public class AetherDockCanvas : Panel {
                 g.DrawLine(pen, cx - 3, cy - 9, cx - 3, cy - 5);
                 g.DrawLine(pen, cx + 3, cy - 9, cx + 3, cy - 5);
             } else if (kind == "settings") {
-                g.DrawEllipse(pen, cx - 3.5f, cy - 3.5f, 7, 7);
-                for (int a = 0; a < 8; a++) {
-                    double rad = a * Math.PI / 4.0;
-                    g.DrawLine(pen, cx + (float)Math.Cos(rad) * 6f, cy + (float)Math.Sin(rad) * 6f, cx + (float)Math.Cos(rad) * 9f, cy + (float)Math.Sin(rad) * 9f);
+                g.DrawEllipse(pen, cx - 5, cy - 5, 10, 10);
+                g.DrawEllipse(pen, cx - 2, cy - 2, 4, 4);
+                for (int a = 0; a < 6; a++) {
+                    double rad = a * Math.PI / 3.0;
+                    g.DrawLine(pen, cx + (float)Math.Cos(rad) * 5.2f, cy + (float)Math.Sin(rad) * 5.2f, cx + (float)Math.Cos(rad) * 9f, cy + (float)Math.Sin(rad) * 9f);
                 }
             } else if (kind == "widgets") {
                 g.DrawRectangle(pen, cx - 7, cy - 7, 6, 6);
@@ -441,6 +442,214 @@ public class AetherDockCanvas : Panel {
 }
 "@
 
+
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+public class AetherStartCanvas : Panel {
+    public string Query = "";
+    public int Hover = -1;
+    public bool PowerOpen = false;
+    readonly List<Rectangle> hits = new List<Rectangle>();
+    readonly List<string> keys = new List<string>();
+    static readonly string[] Pins = { "files", "notes", "photos", "mail", "calendar", "settings" };
+    static readonly string[] PinNames = { "Files", "Notes", "Photos", "Mail", "Calendar", "Settings" };
+    static readonly string[] RecKey = { "rec:notes", "rec:photos", "rec:calendar" };
+    static readonly string[] RecKind = { "notes", "photos", "calendar" };
+    static readonly string[] RecTitle = { "Q3 notes.md", "Harbor morning", "Design review" };
+    static readonly string[] RecMeta = { "Documents - edited today", "Pictures - yesterday", "Calendar - 3:30 PM" };
+    static readonly Color Glass = Color.FromArgb(18, 26, 36);
+    static readonly Color Ink = Color.FromArgb(244, 247, 251);
+    static readonly Color Muted = Color.FromArgb(183, 195, 208);
+    static readonly Color Tile = Color.FromArgb(236, 241, 246);
+    static readonly Color Dark = Color.FromArgb(28, 36, 48);
+    static readonly Color Field = Color.FromArgb(38, 50, 66);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+    public static void Cue(IntPtr box) { SendMessage(box, 0x1501, new IntPtr(1), "Search apps and files"); }
+
+    public AetherStartCanvas() {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        BackColor = Glass;
+    }
+
+    public string HitKey(Point p) {
+        for (int i = hits.Count - 1; i >= 0; i--) if (hits[i].Contains(p)) return keys[i];
+        return null;
+    }
+    public int HitIndex(Point p) {
+        for (int i = hits.Count - 1; i >= 0; i--) if (hits[i].Contains(p)) return i;
+        return -1;
+    }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        g.Clear(Glass);
+        hits.Clear();
+        keys.Clear();
+        using (SolidBrush field = new SolidBrush(Field))
+            FillRound(g, field, 16, 16, Width - 32, 44, 16);
+        using (Pen pen = new Pen(Muted, 1.6f)) {
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            g.DrawEllipse(pen, 30, 30, 14, 14);
+            g.DrawLine(pen, 42, 42, 48, 48);
+        }
+        string q = (Query ?? "").Trim().ToLowerInvariant();
+        bool filtering = q.Length > 0;
+        using (Font label = new Font("Segoe UI", 8f, FontStyle.Bold))
+        using (SolidBrush muted = new SolidBrush(Muted))
+            g.DrawString("PINNED", label, muted, 20, 74);
+
+        int colW = (Width - 32) / 3;
+        int shown = 0;
+        for (int i = 0; i < Pins.Length; i++) {
+            if (filtering && PinNames[i].ToLowerInvariant().IndexOf(q) < 0) continue;
+            int col = shown % 3;
+            int row = shown / 3;
+            DrawPin(g, Pins[i], PinNames[i], 16 + col * colW, 98 + row * 96, colW - 8, 90);
+            shown++;
+        }
+        if (!filtering) {
+            using (Font label = new Font("Segoe UI", 8f, FontStyle.Bold))
+            using (SolidBrush muted = new SolidBrush(Muted))
+                g.DrawString("RECOMMENDED", label, muted, 20, 300);
+            for (int i = 0; i < RecKey.Length; i++)
+                DrawRec(g, RecKey[i], RecKind[i], RecTitle[i], RecMeta[i], 16, 324 + i * 46, Width - 32, 42);
+        }
+        using (Pen line = new Pen(Color.FromArgb(40, 255, 255, 255)))
+            g.DrawLine(line, 16, Height - 58, Width - 16, Height - 58);
+        using (Font you = new Font("Segoe UI", 10f))
+        using (SolidBrush muted = new SolidBrush(Muted))
+            g.DrawString("You", you, muted, 22, Height - 40);
+        int px = Width - 62;
+        int py = Height - 52;
+        if (Hover == keys.Count) {
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+                FillRound(g, hb, px, py, 44, 44, 14);
+        }
+        using (Pen pen = new Pen(Ink, 1.7f)) {
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            g.DrawArc(pen, px + 14, py + 16, 16, 16, 40, 280);
+            g.DrawLine(pen, px + 22, py + 10, px + 22, py + 20);
+        }
+        keys.Add("power");
+        hits.Add(new Rectangle(px, py, 44, 44));
+        if (PowerOpen) {
+            int mx = Width - 188;
+            int my = Height - 104;
+            using (SolidBrush card = new SolidBrush(Color.FromArgb(32, 42, 56)))
+                FillRound(g, card, mx, my, 168, 40, 12);
+            using (Font f = new Font("Segoe UI", 9f))
+            using (SolidBrush ib = new SolidBrush(Ink))
+                g.DrawString("Exit to Windows", f, ib, mx + 16, my + 11);
+            keys.Add("exit");
+            hits.Add(new Rectangle(mx, my, 168, 40));
+        }
+    }
+
+    void DrawPin(Graphics g, string kind, string name, int x, int y, int w, int h) {
+        if (Hover == keys.Count) {
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+                FillRound(g, hb, x, y, w, h, 16);
+        }
+        int tx = x + (w - 48) / 2;
+        int ty = y + 6;
+        using (SolidBrush tile = new SolidBrush(Tile))
+            FillRound(g, tile, tx, ty, 48, 48, 14);
+        using (Pen pen = new Pen(Dark, 1.6f)) {
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            pen.LineJoin = LineJoin.Round;
+            Glyph(g, pen, kind, tx + 24f, ty + 24f);
+        }
+        using (Font f = new Font("Segoe UI", 9f))
+        using (SolidBrush ib = new SolidBrush(Ink)) {
+            SizeF s = g.MeasureString(name, f);
+            g.DrawString(name, f, ib, x + (w - s.Width) / 2f, ty + 52);
+        }
+        keys.Add(kind);
+        hits.Add(new Rectangle(x, y, w, h));
+    }
+
+    void DrawRec(Graphics g, string key, string kind, string title, string meta, int x, int y, int w, int h) {
+        if (Hover == keys.Count) {
+            using (SolidBrush hb = new SolidBrush(Color.FromArgb(28, 255, 255, 255)))
+                FillRound(g, hb, x, y, w, h, 14);
+        }
+        using (Font titleFont = new Font("Segoe UI", 9f))
+        using (Font metaFont = new Font("Segoe UI", 8f))
+        using (SolidBrush ib = new SolidBrush(Ink))
+        using (SolidBrush mb = new SolidBrush(Muted)) {
+            g.DrawString(title, titleFont, ib, x + 8, y + 4);
+            g.DrawString(meta, metaFont, mb, x + 8, y + 22);
+        }
+        using (Pen pen = new Pen(Muted, 1.5f)) {
+            pen.StartCap = LineCap.Round;
+            pen.EndCap = LineCap.Round;
+            pen.LineJoin = LineJoin.Round;
+            Glyph(g, pen, kind, x + w - 22f, y + 21f);
+        }
+        keys.Add(key);
+        hits.Add(new Rectangle(x, y, w, h));
+    }
+
+    static void Glyph(Graphics g, Pen pen, string kind, float cx, float cy) {
+        if (kind == "files") {
+            g.DrawLines(pen, new PointF[] {
+                new PointF(cx - 8, cy - 1), new PointF(cx - 8, cy + 7), new PointF(cx + 8, cy + 7),
+                new PointF(cx + 8, cy - 3), new PointF(cx + 3, cy - 3), new PointF(cx + 3, cy - 7),
+                new PointF(cx - 3, cy - 7), new PointF(cx - 8, cy - 1)
+            });
+        } else if (kind == "notes") {
+            g.DrawRectangle(pen, cx - 6, cy - 8, 12, 16);
+            g.DrawLine(pen, cx - 3, cy - 3, cx + 3, cy - 3);
+            g.DrawLine(pen, cx - 3, cy + 1, cx + 2, cy + 1);
+        } else if (kind == "photos") {
+            g.DrawRectangle(pen, cx - 8, cy - 6, 16, 13);
+            g.DrawEllipse(pen, cx - 5, cy - 3, 4, 4);
+            g.DrawLine(pen, cx - 6, cy + 5, cx - 1, cy);
+            g.DrawLine(pen, cx - 1, cy, cx + 6, cy + 5);
+        } else if (kind == "mail") {
+            g.DrawRectangle(pen, cx - 8, cy - 5, 16, 11);
+            g.DrawLine(pen, cx - 8, cy - 5, cx, cy + 1);
+            g.DrawLine(pen, cx, cy + 1, cx + 8, cy - 5);
+        } else if (kind == "calendar") {
+            g.DrawRectangle(pen, cx - 7, cy - 5, 14, 13);
+            g.DrawLine(pen, cx - 7, cy - 1, cx + 7, cy - 1);
+            g.DrawLine(pen, cx - 3, cy - 8, cx - 3, cy - 4);
+            g.DrawLine(pen, cx + 3, cy - 8, cx + 3, cy - 4);
+        } else if (kind == "settings") {
+            g.DrawEllipse(pen, cx - 6, cy - 6, 12, 12);
+            g.DrawEllipse(pen, cx - 2, cy - 2, 4, 4);
+        }
+    }
+
+    static void FillRound(Graphics g, Brush b, int x, int y, int w, int h, int r) {
+        using (GraphicsPath path = Round(x, y, w, h, r)) g.FillPath(b, path);
+    }
+    static GraphicsPath Round(int x, int y, int w, int h, int r) {
+        int d = Math.Max(2, r * 2);
+        GraphicsPath p = new GraphicsPath();
+        p.AddArc(x, y, d, d, 180, 90);
+        p.AddArc(x + w - d, y, d, d, 270, 90);
+        p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+        p.AddArc(x, y + h - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+}
+"@
+
 $dock = New-Object System.Windows.Forms.Form
 $dock.FormBorderStyle = "None"
 $dock.ShowInTaskbar = $false
@@ -459,96 +668,82 @@ $menu.ShowInTaskbar = $false
 $menu.TopMost = $true
 $menu.BackColor = $glass
 $menu.StartPosition = "Manual"
-$menu.Size = New-Object System.Drawing.Size(420, 520)
+$menu.Size = New-Object System.Drawing.Size(520, 560)
 
-$head = New-Object System.Windows.Forms.Panel
-$head.Dock = "Top"
-$head.Height = 64
-$head.BackColor = $glass
-$hint = New-Object System.Windows.Forms.Label
-$hint.Text = "Search apps"
-$hint.ForeColor = $muted
-$hint.Font = New-Object System.Drawing.Font("Segoe UI", 8)
-$hint.SetBounds(16, 8, 200, 16)
+$start = New-Object AetherStartCanvas
+$start.Dock = "Fill"
+$menu.Controls.Add($start)
+
 $search = New-Object System.Windows.Forms.TextBox
-$search.Font = New-Object System.Drawing.Font("Segoe UI", 12)
-$search.BackColor = $field
+$search.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+$search.BackColor = [System.Drawing.Color]::FromArgb(38, 50, 66)
 $search.ForeColor = $ink
-$search.BorderStyle = "FixedSingle"
-$search.SetBounds(16, 26, 380, 28)
-$head.Controls.Add($hint)
-$head.Controls.Add($search)
+$search.BorderStyle = "None"
+$search.SetBounds(56, 26, 430, 24)
+$menu.Controls.Add($search)
+$search.BringToFront()
 
-$list = New-Object System.Windows.Forms.ListBox
-$list.Dock = "Fill"
-$list.BorderStyle = "None"
-$list.Font = New-Object System.Drawing.Font("Segoe UI", 11)
-$list.BackColor = $glass
-$list.ForeColor = $ink
-$list.IntegralHeight = $false
-
-$power = New-Object System.Windows.Forms.Button
-$power.Text = "Exit to Windows"
-$power.Dock = "Bottom"
-$power.Height = 42
-$power.FlatStyle = "Flat"
-$power.UseVisualStyleBackColor = $false
-$power.BackColor = $glass
-$power.ForeColor = $muted
-$power.FlatAppearance.BorderSize = 0
-$power.Font = New-Object System.Drawing.Font("Segoe UI", 10)
-
-$menu.Controls.Add($list)
-$menu.Controls.Add($power)
-$menu.Controls.Add($head)
-$menu.Size = New-Object System.Drawing.Size(420, 460)
-
-$script:apps = @(Get-StartApps)
 $script:runHandles = @()
 
-function Update-AppList {
-    $q = $search.Text.Trim()
-    $list.BeginUpdate()
-    $list.Items.Clear()
-    foreach ($app in $script:apps) {
-        if (-not $q -or $app.Name -like "*$q*") { [void]$list.Items.Add($app.Name) }
-    }
-    $list.EndUpdate()
+function Hide-Launcher {
+    $menu.Hide()
+    $script:menuOpen = $false
+    $start.PowerOpen = $false
 }
 
-function Open-SelectedApp {
-    if ($list.SelectedIndex -lt 0) { return }
-    $name = [string]$list.SelectedItem
-    $app = $script:apps | Where-Object { $_.Name -eq $name } | Select-Object -First 1
-    if ($app) {
-        Start-Process -FilePath $app.Path
-        $menu.Hide()
-        $script:menuOpen = $false
+function Open-Pin([string]$key) {
+    switch ($key) {
+        "files" { Start-Process explorer.exe }
+        "notes" { Start-Process notepad.exe }
+        "photos" { Start-Process explorer.exe "shell:My Pictures" }
+        "mail" { Start-Process "mailto:" }
+        "calendar" { try { Start-Process "outlookcal:" } catch { Start-Process "ms-settings:privacy-calendar" } }
+        "settings" { Start-Process "ms-settings:" }
+        "rec:notes" { Start-Process notepad.exe }
+        "rec:photos" { Start-Process explorer.exe "shell:My Pictures" }
+        "rec:calendar" { try { Start-Process "outlookcal:" } catch { Start-Process "ms-settings:privacy-calendar" } }
+        "exit" { $dock.Close(); return }
+        "power" {
+            $start.PowerOpen = -not $start.PowerOpen
+            $start.Invalidate()
+            return
+        }
+        default { return }
     }
+    Hide-Launcher
 }
 
 function Show-Launcher {
-    if ($script:menuOpen) {
-        $menu.Hide()
-        $script:menuOpen = $false
-        return
-    }
-    Update-AppList
+    if ($script:menuOpen) { Hide-Launcher; return }
     $menu.Left = [AetherShellNative]::Center([int]$dock.Left, [int]$dock.Width, [int]$menu.Width)
     $menu.Top = [AetherShellNative]::MenuTop([int]$dock.Top, [int]$menu.Height)
     [AetherShellNative]::RoundBox($menu.Handle, $menu.Width, $menu.Height, 28)
+    [AetherStartCanvas]::Cue($search.Handle)
     $menu.Show()
     $search.Focus()
     $script:menuOpen = $true
 }
 
-$search.Add_TextChanged({ Update-AppList })
-$list.Add_DoubleClick({ Open-SelectedApp })
+$search.Add_TextChanged({ $start.Query = $search.Text; $start.Invalidate() })
 $search.Add_KeyDown({
-    if ($_.KeyCode -eq "Enter") { if ($list.Items.Count -gt 0) { $list.SelectedIndex = 0; Open-SelectedApp } }
-    if ($_.KeyCode -eq "Escape") { $menu.Hide(); $script:menuOpen = $false }
+    if ($_.KeyCode -eq "Escape") { Hide-Launcher }
+    if ($_.KeyCode -eq "Enter") {
+        $q = $search.Text.Trim()
+        foreach ($pair in @(@("files","Files"), @("notes","Notes"), @("photos","Photos"), @("mail","Mail"), @("calendar","Calendar"), @("settings","Settings"))) {
+            if (-not $q -or $pair[1] -like "*$q*") { Open-Pin $pair[0]; break }
+        }
+    }
 })
-$power.Add_Click({ $dock.Close() })
+$start.Add_MouseMove({
+    $i = $start.HitIndex($_.Location)
+    if ($i -ne $start.Hover) { $start.Hover = $i; $start.Invalidate() }
+})
+$start.Add_MouseLeave({ if ($start.Hover -ne -1) { $start.Hover = -1; $start.Invalidate() } })
+$start.Add_MouseClick({
+    if ($_.Button -ne "Left") { return }
+    $key = $start.HitKey($_.Location)
+    if ($key) { Open-Pin $key } elseif ($start.PowerOpen) { $start.PowerOpen = $false; $start.Invalidate() }
+})
 
 $canvas.Add_MouseMove({
     $i = $canvas.HitIndex($_.Location)
@@ -562,13 +757,13 @@ $canvas.Add_MouseClick({
     switch ($key) {
         "start" { Show-Launcher }
         "search" { Show-Launcher }
-        "files" { Start-Process explorer.exe }
-        "notes" { Start-Process notepad.exe }
-        "photos" { Start-Process explorer.exe "shell:My Pictures" }
-        "mail" { Start-Process "mailto:" }
-        "calendar" { try { Start-Process "outlookcal:" } catch { Start-Process "ms-settings:privacy-calendar" } }
-        "settings" { Start-Process "ms-settings:" }
-        "quick" { Start-Process "ms-settings:" }
+        "files" { Open-Pin "files" }
+        "notes" { Open-Pin "notes" }
+        "photos" { Open-Pin "photos" }
+        "mail" { Open-Pin "mail" }
+        "calendar" { Open-Pin "calendar" }
+        "settings" { Open-Pin "settings" }
+        "quick" { Open-Pin "settings" }
         "widgets" { }
     }
 })
