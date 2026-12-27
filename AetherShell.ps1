@@ -178,6 +178,12 @@ public static class AetherShellNative {
 [AetherShellNative]::EnableDpi()
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+try {
+    [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException)
+} catch { }
+[System.Windows.Forms.Application]::add_ThreadException({
+    try { Write-Log $_.Exception.Message } catch { }
+})
 
 $script:selfPid = [uint32]$PID
 $script:savedArea = [AetherShellNative]::GetWorkArea()
@@ -870,6 +876,33 @@ $script:fileNodes = @(
     @{ Name = "Files"; Parent = "Desktop"; Detail = "A shortcut back to your folders." }
 )
 
+function Get-PlacePath([string]$place) {
+    switch ($place) {
+        "Documents" { return [Environment]::GetFolderPath("MyDocuments") }
+        "Pictures" { return [Environment]::GetFolderPath("MyPictures") }
+        "Desktop" { return [Environment]::GetFolderPath("Desktop") }
+        "Downloads" { return (Join-Path $env:USERPROFILE "Downloads") }
+        default { return $env:USERPROFILE }
+    }
+}
+
+function Update-RealFiles {
+    if (-not $script:filesList) { return }
+    $script:filesList.Items.Clear()
+    $root = Get-PlacePath ([string]$script:filesPlaces.SelectedItem)
+    $script:filesRoot = $root
+    if (-not (Test-Path $root)) {
+        $script:filesPreview.Text = "That folder is not on this PC."
+        return
+    }
+    $script:filesPreview.Text = "Double-click a file to open it.`r`n`r`n" + $root
+    Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Select-Object -First 300 | ForEach-Object {
+        $prefix = "    "
+        if ($_.PSIsContainer) { $prefix = "[]  " }
+        [void]$script:filesList.Items.Add($prefix + $_.Name)
+    }
+}
+
 function New-FilesWindow {
     $f = New-LightForm "Files" 760 480
     $places = New-Object System.Windows.Forms.ListBox
@@ -881,15 +914,14 @@ function New-FilesWindow {
     $places.ForeColor = $inkC
     $places.IntegralHeight = $false
     foreach ($name in @("Documents","Pictures","Desktop","Downloads","Home")) { [void]$places.Items.Add($name) }
-    $places.SelectedIndex = 0
     $preview = New-Object System.Windows.Forms.Label
     $preview.Dock = "Right"
-    $preview.Width = 220
+    $preview.Width = 240
     $preview.BackColor = $white
     $preview.ForeColor = $inkC
     $preview.Font = New-Object System.Drawing.Font("Segoe UI", 9)
     $preview.Padding = New-Object System.Windows.Forms.Padding(16)
-    $preview.Text = "Select a file to preview it."
+    $preview.Text = "Double-click a file to open it."
     $files = New-Object System.Windows.Forms.ListBox
     $files.Dock = "Fill"
     $files.BorderStyle = "None"
@@ -897,20 +929,29 @@ function New-FilesWindow {
     $files.BackColor = $white
     $files.ForeColor = $inkC
     $files.IntegralHeight = $false
-    $fill = {
-        $files.Items.Clear()
-        $place = [string]$places.SelectedItem
-        foreach ($node in $script:fileNodes) {
-            if ($place -eq "Home" -or $node.Parent -eq $place) { [void]$files.Items.Add($node.Name) }
-        }
-    }
-    $places.Add_SelectedIndexChanged($fill.GetNewClosure())
+    $script:filesList = $files
+    $script:filesPlaces = $places
+    $script:filesPreview = $preview
+    $places.Add_SelectedIndexChanged({ try { Update-RealFiles } catch { Write-Log $_ } })
     $files.Add_SelectedIndexChanged({
-        $name = [string]$files.SelectedItem
-        $node = $script:fileNodes | Where-Object { $_.Name -eq $name } | Select-Object -First 1
-        if ($node) { $preview.Text = $node.Name + "`r`n`r`n" + $node.Detail } else { $preview.Text = "Select a file to preview it." }
-    }.GetNewClosure())
-    & $fill
+        try {
+            $raw = [string]$script:filesList.SelectedItem
+            if (-not $raw) { return }
+            $name = $raw.Substring(4)
+            $path = Join-Path $script:filesRoot $name
+            $item = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+            if ($item) { $script:filesPreview.Text = $item.Name + "`r`n`r`n" + $item.FullName }
+        } catch { Write-Log $_ }
+    })
+    $files.Add_DoubleClick({
+        try {
+            $raw = [string]$script:filesList.SelectedItem
+            if (-not $raw) { return }
+            $name = $raw.Substring(4)
+            Start-Process -FilePath (Join-Path $script:filesRoot $name)
+        } catch { Write-Log $_ }
+    })
+    $places.SelectedIndex = 0
     $f.Controls.Add($files)
     $f.Controls.Add($places)
     $f.Controls.Add($preview)
@@ -969,6 +1010,7 @@ function New-PhotosWindow {
     $caption.BackColor = $white
     $caption.ForeColor = $inkC
     $caption.Text = "  Click a study"
+    $script:photoCaption = $caption
     $studies = @(
         @{ Title = "Harbor, 6:12"; Caption = "Warm light on cold water"; Color = $soft },
         @{ Title = "North window"; Caption = "Studio, no flash"; Color = $white },
@@ -985,7 +1027,9 @@ function New-PhotosWindow {
         $card.ForeColor = $inkC
         $card.TextAlign = "BottomLeft"
         $card.Tag = $study.Caption
-        $card.Add_Click({ $caption.Text = "  " + $this.Text + "  -  " + $this.Tag }.GetNewClosure())
+        $card.Add_Click({
+            try { $script:photoCaption.Text = "  " + $this.Text + "  -  " + [string]$this.Tag } catch { Write-Log $_ }
+        })
         $flow.Controls.Add($card)
     }
     $f.Controls.Add($flow)
@@ -1220,6 +1264,13 @@ function Show-Quick {
     Show-FormRounded $f
 }
 
+function Update-FocusLabel {
+    if (-not $script:focusLabel) { return }
+    $m = [int][Math]::Floor($script:focusLeft / 60)
+    $s = $script:focusLeft % 60
+    $script:focusLabel.Text = ("{0:00}:{1:00}" -f $m, $s)
+}
+
 function Show-Widgets {
     if ($script:widgetForm -and -not $script:widgetForm.IsDisposed -and $script:widgetForm.Visible) {
         $script:widgetForm.Close()
@@ -1253,24 +1304,37 @@ function Show-Widgets {
     $resetBtn.SetBounds(128, 230, 100, 36)
     $resetBtn.BackColor = $chipC
     $resetBtn.ForeColor = $ink
+    $script:focusLabel = $focus
+    $script:focusButton = $startBtn
     $ticker = New-Object System.Windows.Forms.Timer
     $ticker.Interval = 1000
     $ticker.Add_Tick({
-        if (-not $script:focusRun) { return }
-        if ($script:focusLeft -le 1) { $script:focusRun = $false; $script:focusLeft = 0; $startBtn.Text = "Start" }
-        else { $script:focusLeft = $script:focusLeft - 1 }
-        & $paintFocus
-    }.GetNewClosure())
+        try {
+            if (-not $script:focusRun) { return }
+            if ($script:focusLeft -le 1) {
+                $script:focusRun = $false
+                $script:focusLeft = 0
+                if ($script:focusButton) { $script:focusButton.Text = "Start" }
+            } else {
+                $script:focusLeft = $script:focusLeft - 1
+            }
+            Update-FocusLabel
+        } catch { Write-Log $_ }
+    })
     $startBtn.Add_Click({
-        $script:focusRun = -not $script:focusRun
-        if ($script:focusRun) { $startBtn.Text = "Pause" } else { $startBtn.Text = "Start" }
+        try {
+            $script:focusRun = -not $script:focusRun
+            if ($script:focusRun) { $this.Text = "Pause" } else { $this.Text = "Start" }
+        } catch { Write-Log $_ }
     })
     $resetBtn.Add_Click({
-        $script:focusRun = $false
-        $script:focusLeft = 1500
-        $startBtn.Text = "Start"
-        & $paintFocus
-    }.GetNewClosure())
+        try {
+            $script:focusRun = $false
+            $script:focusLeft = 1500
+            if ($script:focusButton) { $script:focusButton.Text = "Start" }
+            Update-FocusLabel
+        } catch { Write-Log $_ }
+    })
     $f.Controls.AddRange(@($weather, $next, $focus, $startBtn, $resetBtn))
     $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $f.Left = $b.Right - $f.Width - 24
