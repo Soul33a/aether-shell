@@ -30,6 +30,8 @@ public static class AetherShellNative {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint p, ref RECT r, uint f);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("gdi32.dll")] public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
     [DllImport("gdi32.dll")] public static extern IntPtr CreateRoundRectRgn(int l, int t, int r, int b, int w, int h);
     [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr h, IntPtr rgn, bool redraw);
 
@@ -58,18 +60,35 @@ public static class AetherShellNative {
         EnumWindows(_enum, IntPtr.Zero);
     }
 
+    static readonly Dictionary<IntPtr, RECT> SavedBars = new Dictionary<IntPtr, RECT>();
+
     public static void HideTaskbars() {
         ForEachTaskbar(h => {
-            SetWindowRgn(h, IntPtr.Zero, true);
+            RECT r;
+            if (GetRect(h, out r)) {
+                int barH = r.Bottom - r.Top;
+                if (!SavedBars.ContainsKey(h) && barH > 10 && barH < 500 && r.Top > -200) SavedBars[h] = r;
+            }
+            IntPtr empty = CreateRectRgn(0, 0, 0, 0);
+            SetWindowRgn(h, empty, true);
             ShowWindow(h, 0);
+            if (SavedBars.ContainsKey(h)) {
+                RECT s = SavedBars[h];
+                SetWindowPos(h, IntPtr.Zero, s.Left, s.Top + 5000, s.Right - s.Left, s.Bottom - s.Top, 0x0010);
+            }
         });
     }
 
     public static void ShowTaskbars() {
         ForEachTaskbar(h => {
             SetWindowRgn(h, IntPtr.Zero, true);
+            if (SavedBars.ContainsKey(h)) {
+                RECT s = SavedBars[h];
+                SetWindowPos(h, IntPtr.Zero, s.Left, s.Top, s.Right - s.Left, s.Bottom - s.Top, 0x0040 | 0x0010);
+            }
             ShowWindow(h, 5);
         });
+        SavedBars.Clear();
     }
 
     public static RECT GetWorkArea() {
@@ -95,7 +114,7 @@ public static class AetherShellNative {
             var title = new StringBuilder(512);
             GetWindowText(h, title, title.Capacity);
             var text = title.ToString().Trim();
-            if (text.Length == 0) return true;
+            if (text.Length == 0 || text.IndexOf('\\') >= 0) return true;
             uint pid;
             GetWindowThreadProcessId(h, out pid);
             if (pid == selfPid) return true;
@@ -125,9 +144,9 @@ public static class AetherShellNative {
         s.ClockX = left + Math.Max(0, (width - 180) / 2);
         s.ExitX = left + Math.Max(8, width - 158);
         s.DockW = Math.Min(860, Math.Max(320, width - 48));
-        s.DockH = 74;
+        s.DockH = 72;
         s.DockX = left + Math.Max(0, (width - s.DockW) / 2);
-        s.DockY = top + height - s.DockH - 18;
+        s.DockY = top + height - s.DockH - 28;
         s.AreaTop = top + 42;
         s.AreaRight = left + width;
         s.AreaBottom = s.DockY - 8;
@@ -139,13 +158,11 @@ public static class AetherShellNative {
         return y < 50 ? 50 : y;
     }
 
-    public static void Round(IntPtr h, int radius) {
-        if (!IsWindow(h)) return;
-        RECT r;
-        if (!GetRect(h, out r)) return;
-        int w = r.Right - r.Left;
-        int t = r.Bottom - r.Top;
-        IntPtr region = CreateRoundRectRgn(0, 0, w + 1, t + 1, radius, radius);
+    public static void RoundBox(IntPtr h, int w, int hgt, int radius) {
+        if (!IsWindow(h) || w < 20 || hgt < 20) return;
+        int rad = radius;
+        if (rad > hgt) rad = hgt;
+        IntPtr region = CreateRoundRectRgn(0, 0, w + 1, hgt + 1, rad, rad);
         if (region != IntPtr.Zero) SetWindowRgn(h, region, true);
     }
 
@@ -249,9 +266,13 @@ function New-Chip($text, $onClick) {
     $b.MinimumSize = New-Object System.Drawing.Size(64, 42)
     $b.Margin = New-Object System.Windows.Forms.Padding(4, 2, 4, 2)
     $b.FlatStyle = "Flat"
+    $b.UseVisualStyleBackColor = $false
     $b.FlatAppearance.BorderSize = 0
+    $b.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(70, 96, 150)
+    $b.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(48, 70, 120)
     $b.BackColor = $chip
     $b.ForeColor = $ink
+    $b.Padding = New-Object System.Windows.Forms.Padding(10, 2, 10, 2)
     $b.Font = New-Object System.Drawing.Font("Segoe UI", 9)
     $b.Add_Click($onClick)
     return $b
@@ -324,7 +345,7 @@ function Show-Launcher {
     Update-AppList
     $menu.Left = $dock.Left
     $menu.Top = [AetherShellNative]::MenuTop([int]$dock.Top, [int]$menu.Height)
-    [AetherShellNative]::Round($menu.Handle, 28)
+    [AetherShellNative]::RoundBox($menu.Handle, $menu.Width, $menu.Height, 28)
     $menu.Show()
     $search.Focus()
     $script:menuOpen = $true
@@ -370,7 +391,9 @@ function Place-Shell {
     $clock.Location = New-Object System.Drawing.Point($s.ClockX, 10)
     $exitBtn.Location = New-Object System.Drawing.Point($s.ExitX, 7)
     $dock.SetBounds($s.DockX, $s.DockY, $s.DockW, $s.DockH)
-    if ($dock.IsHandleCreated) { [AetherShellNative]::Round($dock.Handle, 36) }
+    $dock.BackColor = $panel
+    $row.BackColor = $panel
+    [AetherShellNative]::RoundBox($dock.Handle, $s.DockW, $s.DockH, $s.DockH)
     $area = New-Object AetherShellNative+RECT
     $area.Left = $s.X
     $area.Top = $s.AreaTop
