@@ -685,6 +685,641 @@ $search.BringToFront()
 
 $script:runHandles = @()
 
+$paper = [System.Drawing.Color]::FromArgb(247, 248, 250)
+$white = [System.Drawing.Color]::FromArgb(255, 255, 255)
+$inkC = [System.Drawing.Color]::FromArgb(23, 32, 42)
+$mutedC = [System.Drawing.Color]::FromArgb(110, 122, 138)
+$lineC = [System.Drawing.Color]::FromArgb(226, 230, 236)
+$soft = [System.Drawing.Color]::FromArgb(231, 241, 255)
+$accentC = [System.Drawing.Color]::FromArgb(43, 127, 255)
+$chipC = [System.Drawing.Color]::FromArgb(44, 56, 72)
+
+$script:openApps = @{}
+$script:wifiOn = $true
+$script:btOn = $false
+$script:volume = 40
+$script:bright = 80
+$script:focusLeft = 1500
+$script:focusRun = $false
+$script:quickForm = $null
+$script:widgetForm = $null
+$script:calForm = $null
+
+try {
+    $adapter = Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Name -match "Wi-Fi|WLAN|Wireless" } | Select-Object -First 1
+    if ($adapter) { $script:wifiOn = ($adapter.Status -eq "Up") }
+} catch { }
+
+if (-not ("AetherOs" -as [type])) {
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class AetherOs {
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int SystemParametersInfo(int action, int param, string value, int winIni);
+    public static void VolumeSteps(int steps) {
+        byte key = steps >= 0 ? (byte)0xAF : (byte)0xAE;
+        int n = Math.Abs(steps);
+        if (n > 25) n = 25;
+        for (int i = 0; i < n; i++) {
+            keybd_event(key, 0, 0, UIntPtr.Zero);
+            keybd_event(key, 0, 2, UIntPtr.Zero);
+        }
+    }
+    public static void Wallpaper(string path) { SystemParametersInfo(20, 0, path, 3); }
+}
+"@
+}
+
+function Set-VolumeTo([int]$target) {
+    $steps = [int](($target - $script:volume) / 2)
+    if ($steps -ne 0) { [AetherOs]::VolumeSteps($steps) }
+    $script:volume = $target
+}
+
+function Set-WifiOn([bool]$on) {
+    $script:wifiOn = $on
+    $name = "Wi-Fi"
+    try {
+        $adapter = Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Name -match "Wi-Fi|WLAN|Wireless" } | Select-Object -First 1
+        if ($adapter) { $name = $adapter.Name }
+    } catch { }
+    $flag = "enabled"
+    if (-not $on) { $flag = "disabled" }
+    try {
+        Start-Process -FilePath "netsh.exe" -ArgumentList @("interface","set","interface","name=$name","admin=$flag") -WindowStyle Hidden | Out-Null
+    } catch { }
+}
+
+function Set-Brightness([int]$value) {
+    $script:bright = $value
+    try {
+        $monitor = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop
+        foreach ($item in @($monitor)) { $item.WmiSetBrightness(1, [byte]$value) | Out-Null }
+    } catch { }
+}
+
+function Save-Gradient([string]$name, $c1, $c2) {
+    $dir = Join-Path $env:APPDATA "Aether"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $path = Join-Path $dir "$name.bmp"
+    $bmp = New-Object System.Drawing.Bitmap 1600, 900
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $rect = New-Object System.Drawing.Rectangle 0, 0, 1600, 900
+    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $c1, $c2, 40)
+    $g.FillRectangle($brush, $rect)
+    $brush.Dispose()
+    $g.Dispose()
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Bmp)
+    $bmp.Dispose()
+    return $path
+}
+
+function New-FlatButton([string]$text) {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $text
+    $b.FlatStyle = "Flat"
+    $b.UseVisualStyleBackColor = $false
+    $b.FlatAppearance.BorderSize = 0
+    $b.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    $b.Cursor = "Hand"
+    return $b
+}
+
+function Add-TitleBar($form, [string]$title) {
+    $bar = New-Object System.Windows.Forms.Panel
+    $bar.Dock = "Top"
+    $bar.Height = 42
+    $bar.BackColor = $white
+    $cap = New-Object System.Windows.Forms.Label
+    $cap.Text = "   $title"
+    $cap.Dock = "Fill"
+    $cap.TextAlign = "MiddleLeft"
+    $cap.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $cap.ForeColor = $inkC
+    $cap.BackColor = $white
+    $close = New-FlatButton "x"
+    $close.Dock = "Right"
+    $close.Width = 42
+    $close.BackColor = $white
+    $close.ForeColor = $mutedC
+    $close.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+    $close.Add_Click({ $this.FindForm().Close() })
+    $bar.Controls.Add($cap)
+    $bar.Controls.Add($close)
+    $script:titleDown = $null
+    $bar.Add_MouseDown({ $script:titleDown = $_.Location })
+    $cap.Add_MouseDown({ $script:titleDown = $_.Location })
+    $bar.Add_MouseMove({
+        if ($_.Button -eq "Left" -and $script:titleDown) {
+            $form = $this.FindForm()
+            $form.Left += $_.X - $script:titleDown.X
+            $form.Top += $_.Y - $script:titleDown.Y
+        }
+    })
+    $cap.Add_MouseMove({
+        if ($_.Button -eq "Left" -and $script:titleDown) {
+            $form = $this.FindForm()
+            $form.Left += $_.X - $script:titleDown.X
+            $form.Top += $_.Y - $script:titleDown.Y
+        }
+    })
+    $form.Controls.Add($bar)
+}
+
+function New-LightForm([string]$title, [int]$w, [int]$h) {
+    $f = New-Object System.Windows.Forms.Form
+    $f.FormBorderStyle = "None"
+    $f.ShowInTaskbar = $false
+    $f.TopMost = $true
+    $f.BackColor = $paper
+    $f.StartPosition = "Manual"
+    $f.ClientSize = New-Object System.Drawing.Size($w, $h)
+    $f.Text = $title
+    return $f
+}
+
+function Place-Form($form, [int]$index) {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $form.Left = $b.Left + 72 + ($index * 32)
+    $form.Top = $b.Top + 48 + ($index * 24)
+}
+
+function Show-FormRounded($form) {
+    $form.Show()
+    [AetherShellNative]::RoundBox($form.Handle, $form.Width, $form.Height, 18)
+    $form.BringToFront()
+}
+
+function Close-Flyouts {
+    foreach ($item in @($script:quickForm, $script:widgetForm, $script:calForm)) {
+        if ($item -and -not $item.IsDisposed) { $item.Close() }
+    }
+}
+
+$script:fileNodes = @(
+    @{ Name = "Aether brief.pdf"; Parent = "Documents"; Detail = "One-page concept for a quieter desktop: floating dock, light windows, one accent." },
+    @{ Name = "Q3 notes.md"; Parent = "Documents"; Detail = "Ship the dock first. Keep windows light. Resist a second accent." },
+    @{ Name = "Budget.xlsx"; Parent = "Documents"; Detail = "Studio costs, type license, and a line for coastal film." },
+    @{ Name = "Harbor morning.jpg"; Parent = "Pictures"; Detail = "Warm light on cold water. Shot at 6:12." },
+    @{ Name = "Studio light.jpg"; Parent = "Pictures"; Detail = "North window, paper backdrop, no flash." },
+    @{ Name = "Ridge path.jpg"; Parent = "Pictures"; Detail = "Mist sitting in the valley below the trail." },
+    @{ Name = "Aether-notes.txt"; Parent = "Downloads"; Detail = "Downloaded earlier today. Nothing to install." },
+    @{ Name = "Files"; Parent = "Desktop"; Detail = "A shortcut back to your folders." }
+)
+
+function New-FilesWindow {
+    $f = New-LightForm "Files" 760 480
+    $places = New-Object System.Windows.Forms.ListBox
+    $places.Dock = "Left"
+    $places.Width = 160
+    $places.BorderStyle = "None"
+    $places.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $places.BackColor = $paper
+    $places.ForeColor = $inkC
+    $places.IntegralHeight = $false
+    foreach ($name in @("Documents","Pictures","Desktop","Downloads","Home")) { [void]$places.Items.Add($name) }
+    $places.SelectedIndex = 0
+    $preview = New-Object System.Windows.Forms.Label
+    $preview.Dock = "Right"
+    $preview.Width = 220
+    $preview.BackColor = $white
+    $preview.ForeColor = $inkC
+    $preview.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    $preview.Padding = New-Object System.Windows.Forms.Padding(16)
+    $preview.Text = "Select a file to preview it."
+    $files = New-Object System.Windows.Forms.ListBox
+    $files.Dock = "Fill"
+    $files.BorderStyle = "None"
+    $files.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $files.BackColor = $white
+    $files.ForeColor = $inkC
+    $files.IntegralHeight = $false
+    $fill = {
+        $files.Items.Clear()
+        $place = [string]$places.SelectedItem
+        foreach ($node in $script:fileNodes) {
+            if ($place -eq "Home" -or $node.Parent -eq $place) { [void]$files.Items.Add($node.Name) }
+        }
+    }
+    $places.Add_SelectedIndexChanged($fill.GetNewClosure())
+    $files.Add_SelectedIndexChanged({
+        $name = [string]$files.SelectedItem
+        $node = $script:fileNodes | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+        if ($node) { $preview.Text = $node.Name + "`r`n`r`n" + $node.Detail } else { $preview.Text = "Select a file to preview it." }
+    }.GetNewClosure())
+    & $fill
+    $f.Controls.Add($files)
+    $f.Controls.Add($places)
+    $f.Controls.Add($preview)
+    Add-TitleBar $f "Files"
+    return $f
+}
+
+function New-NotesWindow {
+    $f = New-LightForm "Notes" 380 460
+    $dir = Join-Path $env:APPDATA "Aether"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $path = Join-Path $dir "notes.txt"
+    if (-not (Test-Path $path)) {
+        Set-Content -Path $path -Value "Aether - a quieter desktop`r`n`r`nThe dock floats. Windows stay light. Resist a second accent."
+    }
+    $meta = New-Object System.Windows.Forms.Label
+    $meta.Dock = "Top"
+    $meta.Height = 28
+    $meta.TextAlign = "MiddleLeft"
+    $meta.Padding = New-Object System.Windows.Forms.Padding(16, 0, 0, 0)
+    $meta.ForeColor = $mutedC
+    $meta.BackColor = $paper
+    $meta.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+    $box = New-Object System.Windows.Forms.TextBox
+    $box.Multiline = $true
+    $box.Dock = "Fill"
+    $box.BorderStyle = "None"
+    $box.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+    $box.BackColor = $white
+    $box.ForeColor = $inkC
+    $box.ScrollBars = "Vertical"
+    $box.Text = [string](Get-Content -Raw -Path $path)
+    $meta.Text = "  Saved on this device    " + $box.Text.Trim().Length + " characters"
+    $box.Add_TextChanged({
+        Set-Content -Path $path -Value $box.Text
+        $meta.Text = "  Saved on this device    " + $box.Text.Trim().Length + " characters"
+    }.GetNewClosure())
+    $f.Controls.Add($box)
+    $f.Controls.Add($meta)
+    Add-TitleBar $f "Notes"
+    return $f
+}
+
+function New-PhotosWindow {
+    $f = New-LightForm "Photos" 520 460
+    $flow = New-Object System.Windows.Forms.FlowLayoutPanel
+    $flow.Dock = "Fill"
+    $flow.AutoScroll = $true
+    $flow.Padding = New-Object System.Windows.Forms.Padding(12)
+    $flow.BackColor = $paper
+    $caption = New-Object System.Windows.Forms.Label
+    $caption.Dock = "Bottom"
+    $caption.Height = 48
+    $caption.TextAlign = "MiddleLeft"
+    $caption.Padding = New-Object System.Windows.Forms.Padding(16, 0, 0, 0)
+    $caption.BackColor = $white
+    $caption.ForeColor = $inkC
+    $caption.Text = "  Click a study"
+    $studies = @(
+        @{ Title = "Harbor, 6:12"; Caption = "Warm light on cold water"; Color = $soft },
+        @{ Title = "North window"; Caption = "Studio, no flash"; Color = $white },
+        @{ Title = "Ridge path"; Caption = "Mist in the valley"; Color = $lineC },
+        @{ Title = "Paper wall"; Caption = "Empty set, morning"; Color = $paper },
+        @{ Title = "Dock glass"; Caption = "Reflection study"; Color = $soft },
+        @{ Title = "Last light"; Caption = "Dusk over the slate"; Color = $lineC }
+    )
+    foreach ($study in $studies) {
+        $card = New-FlatButton ($study.Title)
+        $card.Width = 220
+        $card.Height = 92
+        $card.BackColor = $study.Color
+        $card.ForeColor = $inkC
+        $card.TextAlign = "BottomLeft"
+        $card.Tag = $study.Caption
+        $card.Add_Click({ $caption.Text = "  " + $this.Text + "  -  " + $this.Tag }.GetNewClosure())
+        $flow.Controls.Add($card)
+    }
+    $f.Controls.Add($flow)
+    $f.Controls.Add($caption)
+    Add-TitleBar $f "Photos"
+    return $f
+}
+
+function New-MailWindow {
+    $f = New-LightForm "Mail" 640 420
+    $messages = @(
+        @{ From = "Studio"; Time = "9:14 AM"; Subject = "Dock spacing looks right"; Body = "The floating dock finally has room to breathe. Leave the Start panel as a sheet, not a full-screen takeover." },
+        @{ From = "Noah"; Time = "Yesterday"; Subject = "Film from the harbor"; Body = "Dropped the morning frames in Pictures. The warm one at 6:12 is the keeper." },
+        @{ From = "Calendar"; Time = "Mon"; Subject = "Design review moved to 3:30"; Body = "Same room, later hour. Bring the light-window comp and the dusk wallpaper." }
+    )
+    $list = New-Object System.Windows.Forms.ListBox
+    $list.Dock = "Left"
+    $list.Width = 230
+    $list.BorderStyle = "None"
+    $list.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    $list.BackColor = $paper
+    $list.ForeColor = $inkC
+    $list.IntegralHeight = $false
+    foreach ($msg in $messages) { [void]$list.Items.Add($msg.Subject) }
+    $body = New-Object System.Windows.Forms.Label
+    $body.Dock = "Fill"
+    $body.BackColor = $white
+    $body.ForeColor = $inkC
+    $body.Font = New-Object System.Drawing.Font("Segoe UI", 10)
+    $body.Padding = New-Object System.Windows.Forms.Padding(18)
+    $list.Add_SelectedIndexChanged({
+        $msg = $messages[$list.SelectedIndex]
+        if ($msg) { $body.Text = $msg.From + "   " + $msg.Time + "`r`n`r`n" + $msg.Subject + "`r`n`r`n" + $msg.Body }
+    }.GetNewClosure())
+    $list.SelectedIndex = 0
+    $f.Controls.Add($body)
+    $f.Controls.Add($list)
+    Add-TitleBar $f "Mail"
+    return $f
+}
+
+function New-CalendarWindow {
+    $f = New-LightForm "Calendar" 420 360
+    $label = New-Object System.Windows.Forms.Label
+    $label.Dock = "Top"
+    $label.Height = 48
+    $label.Font = New-Object System.Drawing.Font("Segoe UI", 14, [System.Drawing.FontStyle]::Bold)
+    $label.ForeColor = $inkC
+    $label.BackColor = $paper
+    $label.Padding = New-Object System.Windows.Forms.Padding(16, 12, 0, 0)
+    $label.Text = Get-Date -Format "MMMM yyyy"
+    $list = New-Object System.Windows.Forms.ListBox
+    $list.Dock = "Fill"
+    $list.BorderStyle = "None"
+    $list.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+    $list.BackColor = $white
+    $list.ForeColor = $inkC
+    $list.IntegralHeight = $false
+    [void]$list.Items.Add("Today  -  " + (Get-Date -Format "dddd, MMMM d"))
+    [void]$list.Items.Add("Design review  -  3:30 PM")
+    [void]$list.Items.Add("Harbor frames  -  morning")
+    [void]$list.Items.Add("Film drop  -  the 12th")
+    $f.Controls.Add($list)
+    $f.Controls.Add($label)
+    Add-TitleBar $f "Calendar"
+    return $f
+}
+
+function New-SettingsWindow {
+    $f = New-LightForm "Settings" 460 420
+    $panel = New-Object System.Windows.Forms.FlowLayoutPanel
+    $panel.Dock = "Fill"
+    $panel.FlowDirection = "TopDown"
+    $panel.WrapContents = $false
+    $panel.AutoScroll = $true
+    $panel.Padding = New-Object System.Windows.Forms.Padding(16)
+    $panel.BackColor = $paper
+    $head = New-Object System.Windows.Forms.Label
+    $head.Text = "Personalization"
+    $head.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $head.ForeColor = $inkC
+    $head.AutoSize = $true
+    $hint = New-Object System.Windows.Forms.Label
+    $hint.Text = "Wallpaper updates the desktop. Wi-Fi and volume live in the dock tray."
+    $hint.Width = 400
+    $hint.Height = 36
+    $hint.ForeColor = $mutedC
+    $panel.Controls.Add($head)
+    $panel.Controls.Add($hint)
+    $walls = @(
+        @{ Name = "Dawn"; C1 = [System.Drawing.Color]::FromArgb(186, 214, 236); C2 = [System.Drawing.Color]::FromArgb(244, 247, 251) },
+        @{ Name = "Dusk"; C1 = [System.Drawing.Color]::FromArgb(92, 74, 92); C2 = [System.Drawing.Color]::FromArgb(232, 196, 168) },
+        @{ Name = "Mist"; C1 = [System.Drawing.Color]::FromArgb(176, 186, 196); C2 = [System.Drawing.Color]::FromArgb(236, 240, 244) }
+    )
+    foreach ($wall in $walls) {
+        $btn = New-FlatButton $wall.Name
+        $btn.Width = 390
+        $btn.Height = 36
+        $btn.BackColor = $white
+        $btn.ForeColor = $inkC
+        $btn.TextAlign = "MiddleLeft"
+        $btn.Tag = $wall
+        $btn.Add_Click({
+            $item = $this.Tag
+            $path = Save-Gradient $item.Name $item.C1 $item.C2
+            [AetherOs]::Wallpaper($path)
+        })
+        $panel.Controls.Add($btn)
+    }
+    $about = New-Object System.Windows.Forms.Label
+    $about.Text = "About Aether`r`nA quieter desktop. The dock floats, windows stay light, and these apps are the Aether ones."
+    $about.Width = 400
+    $about.Height = 64
+    $about.ForeColor = $mutedC
+    $panel.Controls.Add($about)
+    $f.Controls.Add($panel)
+    Add-TitleBar $f "Settings"
+    return $f
+}
+
+function Show-AetherApp([string]$id) {
+    Close-Flyouts
+    if ($script:openApps.ContainsKey($id)) {
+        $existing = $script:openApps[$id]
+        if ($existing -and -not $existing.IsDisposed) {
+            $existing.Close()
+            return
+        }
+    }
+    $form = $null
+    switch ($id) {
+        "files" { $form = New-FilesWindow }
+        "notes" { $form = New-NotesWindow }
+        "photos" { $form = New-PhotosWindow }
+        "mail" { $form = New-MailWindow }
+        "calendar" { $form = New-CalendarWindow }
+        "settings" { $form = New-SettingsWindow }
+        default { return }
+    }
+    $form.Tag = $id
+    $script:openApps[$id] = $form
+    $form.Add_FormClosed({ param($sender, $e) $script:openApps.Remove([string]$sender.Tag) })
+    Place-Form $form @($script:openApps.Keys).Count
+    Show-FormRounded $form
+}
+
+function New-DarkForm([int]$w, [int]$h) {
+    $f = New-Object System.Windows.Forms.Form
+    $f.FormBorderStyle = "None"
+    $f.ShowInTaskbar = $false
+    $f.TopMost = $true
+    $f.BackColor = $glass
+    $f.StartPosition = "Manual"
+    $f.ClientSize = New-Object System.Drawing.Size($w, $h)
+    return $f
+}
+
+function Show-Quick {
+    if ($script:quickForm -and -not $script:quickForm.IsDisposed -and $script:quickForm.Visible) {
+        $script:quickForm.Close()
+        return
+    }
+    Hide-Launcher
+    $f = New-DarkForm 320 300
+    $wifi = New-FlatButton "Wi-Fi"
+    $wifi.SetBounds(16, 16, 136, 48)
+    $bt = New-FlatButton "Bluetooth"
+    $bt.SetBounds(164, 16, 136, 48)
+    $paintToggle = {
+        param($button, $on)
+        if ($on) {
+            $button.BackColor = $accentC
+            $button.ForeColor = [System.Drawing.Color]::White
+        } else {
+            $button.BackColor = $chipC
+            $button.ForeColor = $ink
+        }
+    }
+    & $paintToggle $wifi $script:wifiOn
+    & $paintToggle $bt $script:btOn
+    $wifi.Add_Click({
+        Set-WifiOn (-not $script:wifiOn)
+        if ($script:wifiOn) { $this.BackColor = $accentC; $this.ForeColor = [System.Drawing.Color]::White }
+        else { $this.BackColor = $chipC; $this.ForeColor = $ink }
+    })
+    $bt.Add_Click({
+        $script:btOn = -not $script:btOn
+        if ($script:btOn) { $this.BackColor = $accentC; $this.ForeColor = [System.Drawing.Color]::White }
+        else { $this.BackColor = $chipC; $this.ForeColor = $ink }
+    })
+    $volLabel = New-Object System.Windows.Forms.Label
+    $volLabel.SetBounds(16, 80, 280, 18)
+    $volLabel.ForeColor = $muted
+    $volLabel.Text = "Volume  $script:volume"
+    $vol = New-Object System.Windows.Forms.TrackBar
+    $vol.SetBounds(12, 100, 290, 36)
+    $vol.Minimum = 0
+    $vol.Maximum = 100
+    $vol.Value = [Math]::Max(0, [Math]::Min(100, $script:volume))
+    $vol.TickFrequency = 10
+    $vol.Add_MouseUp({
+        Set-VolumeTo ([int]$vol.Value)
+        $volLabel.Text = "Volume  $script:volume"
+    }.GetNewClosure())
+    $brightLabel = New-Object System.Windows.Forms.Label
+    $brightLabel.SetBounds(16, 150, 280, 18)
+    $brightLabel.ForeColor = $muted
+    $brightLabel.Text = "Brightness  $script:bright"
+    $bright = New-Object System.Windows.Forms.TrackBar
+    $bright.SetBounds(12, 170, 290, 36)
+    $bright.Minimum = 40
+    $bright.Maximum = 100
+    $bright.Value = [Math]::Max(40, [Math]::Min(100, $script:bright))
+    $bright.TickFrequency = 10
+    $bright.Add_MouseUp({
+        Set-Brightness ([int]$bright.Value)
+        $brightLabel.Text = "Brightness  $script:bright"
+    }.GetNewClosure())
+    $open = New-FlatButton "Open Settings"
+    $open.SetBounds(16, 230, 284, 44)
+    $open.BackColor = $chipC
+    $open.ForeColor = $ink
+    $open.Add_Click({
+        $this.FindForm().Close()
+        Show-AetherApp "settings"
+    })
+    $f.Controls.AddRange(@($wifi, $bt, $volLabel, $vol, $brightLabel, $bright, $open))
+    $f.Left = $dock.Right - $f.Width - 8
+    $f.Top = $dock.Top - $f.Height - 12
+    $script:quickForm = $f
+    $f.Add_FormClosed({ $script:quickForm = $null })
+    Show-FormRounded $f
+}
+
+function Show-Widgets {
+    if ($script:widgetForm -and -not $script:widgetForm.IsDisposed -and $script:widgetForm.Visible) {
+        $script:widgetForm.Close()
+        return
+    }
+    $f = New-DarkForm 260 320
+    $weather = New-Object System.Windows.Forms.Label
+    $weather.SetBounds(16, 16, 220, 72)
+    $weather.ForeColor = $ink
+    $weather.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+    $weather.Text = "Sample weather`r`n18`r`nClear, coast"
+    $next = New-Object System.Windows.Forms.Label
+    $next.SetBounds(16, 100, 220, 56)
+    $next.ForeColor = $ink
+    $next.Text = "Up next`r`nDesign review`r`n3:30 PM, same room"
+    $focus = New-Object System.Windows.Forms.Label
+    $focus.SetBounds(16, 168, 220, 48)
+    $focus.ForeColor = $ink
+    $focus.Font = New-Object System.Drawing.Font("Segoe UI", 16, [System.Drawing.FontStyle]::Bold)
+    $paintFocus = {
+        $m = [int][Math]::Floor($script:focusLeft / 60)
+        $s = $script:focusLeft % 60
+        $focus.Text = ("{0:00}:{1:00}" -f $m, $s)
+    }
+    & $paintFocus
+    $startBtn = New-FlatButton "Start"
+    $startBtn.SetBounds(16, 230, 100, 36)
+    $startBtn.BackColor = $accentC
+    $startBtn.ForeColor = [System.Drawing.Color]::White
+    $resetBtn = New-FlatButton "Reset"
+    $resetBtn.SetBounds(128, 230, 100, 36)
+    $resetBtn.BackColor = $chipC
+    $resetBtn.ForeColor = $ink
+    $ticker = New-Object System.Windows.Forms.Timer
+    $ticker.Interval = 1000
+    $ticker.Add_Tick({
+        if (-not $script:focusRun) { return }
+        if ($script:focusLeft -le 1) { $script:focusRun = $false; $script:focusLeft = 0; $startBtn.Text = "Start" }
+        else { $script:focusLeft = $script:focusLeft - 1 }
+        & $paintFocus
+    }.GetNewClosure())
+    $startBtn.Add_Click({
+        $script:focusRun = -not $script:focusRun
+        if ($script:focusRun) { $startBtn.Text = "Pause" } else { $startBtn.Text = "Start" }
+    })
+    $resetBtn.Add_Click({
+        $script:focusRun = $false
+        $script:focusLeft = 1500
+        $startBtn.Text = "Start"
+        & $paintFocus
+    }.GetNewClosure())
+    $f.Controls.AddRange(@($weather, $next, $focus, $startBtn, $resetBtn))
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $f.Left = $b.Right - $f.Width - 24
+    $f.Top = $b.Top + 24
+    $script:widgetForm = $f
+    $script:widgetTimer = $ticker
+    $f.Add_FormClosed({
+        if ($script:widgetTimer) { $script:widgetTimer.Stop() }
+        $script:widgetForm = $null
+        $script:focusRun = $false
+    })
+    $ticker.Start()
+    Show-FormRounded $f
+}
+
+function Show-CalendarFlyout {
+    if ($script:calForm -and -not $script:calForm.IsDisposed -and $script:calForm.Visible) {
+        $script:calForm.Close()
+        return
+    }
+    $f = New-DarkForm 280 220
+    $today = New-Object System.Windows.Forms.Label
+    $today.SetBounds(16, 16, 248, 56)
+    $today.ForeColor = $ink
+    $today.Font = New-Object System.Drawing.Font("Segoe UI", 11)
+    $today.Text = "Today`r`n" + (Get-Date -Format "dddd, MMMM d")
+    $one = New-Object System.Windows.Forms.Label
+    $one.SetBounds(16, 84, 248, 28)
+    $one.ForeColor = $ink
+    $one.BackColor = $chipC
+    $one.Text = "  Design review  -  3:30 PM"
+    $two = New-Object System.Windows.Forms.Label
+    $two.SetBounds(16, 120, 248, 28)
+    $two.ForeColor = $ink
+    $two.BackColor = $chipC
+    $two.Text = "  Harbor frames  -  morning"
+    $open = New-FlatButton "Open Calendar"
+    $open.SetBounds(16, 164, 248, 36)
+    $open.BackColor = $chipC
+    $open.ForeColor = $ink
+    $open.Add_Click({ $this.FindForm().Close(); Show-AetherApp "calendar" })
+    $f.Controls.AddRange(@($today, $one, $two, $open))
+    $f.Left = $dock.Right - $f.Width - 8
+    $f.Top = $dock.Top - $f.Height - 12
+    $script:calForm = $f
+    $f.Add_FormClosed({ $script:calForm = $null })
+    Show-FormRounded $f
+}
+
 function Hide-Launcher {
     $menu.Hide()
     $script:menuOpen = $false
@@ -693,15 +1328,15 @@ function Hide-Launcher {
 
 function Open-Pin([string]$key) {
     switch ($key) {
-        "files" { Start-Process explorer.exe }
-        "notes" { Start-Process notepad.exe }
-        "photos" { Start-Process explorer.exe "shell:My Pictures" }
-        "mail" { Start-Process "mailto:" }
-        "calendar" { try { Start-Process "outlookcal:" } catch { Start-Process "ms-settings:privacy-calendar" } }
-        "settings" { Start-Process "ms-settings:" }
-        "rec:notes" { Start-Process notepad.exe }
-        "rec:photos" { Start-Process explorer.exe "shell:My Pictures" }
-        "rec:calendar" { try { Start-Process "outlookcal:" } catch { Start-Process "ms-settings:privacy-calendar" } }
+        "files" { Show-AetherApp "files" }
+        "notes" { Show-AetherApp "notes" }
+        "photos" { Show-AetherApp "photos" }
+        "mail" { Show-AetherApp "mail" }
+        "calendar" { Show-AetherApp "calendar" }
+        "settings" { Show-AetherApp "settings" }
+        "rec:notes" { Show-AetherApp "notes" }
+        "rec:photos" { Show-AetherApp "photos" }
+        "rec:calendar" { Show-AetherApp "calendar" }
         "exit" { $dock.Close(); return }
         "power" {
             $start.PowerOpen = -not $start.PowerOpen
@@ -763,8 +1398,9 @@ $canvas.Add_MouseClick({
         "mail" { Open-Pin "mail" }
         "calendar" { Open-Pin "calendar" }
         "settings" { Open-Pin "settings" }
-        "quick" { Open-Pin "settings" }
-        "widgets" { }
+        "quick" { Show-Quick }
+        "widgets" { Show-Widgets }
+        "clock" { Show-CalendarFlyout }
     }
 })
 
@@ -830,6 +1466,8 @@ $timer.Add_Tick({
 
 $dock.Add_FormClosing({
     $timer.Stop()
+    foreach ($item in @($script:openApps.Values)) { try { $item.Close() } catch { } }
+    Close-Flyouts
     Restore-Windows
 })
 
